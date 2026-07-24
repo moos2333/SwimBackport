@@ -9,6 +9,6 @@ public class SwimBackport {
 
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
-        MinecraftForge.EVENT_BUS.register(new com.npstra.swimbackport.SwimHandler());
+        MinecraftForge.EVENT_BUS.register(new SwimHandler());
     }
 }
