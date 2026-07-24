@@ -2,7 +2,6 @@ package com.npstra.swimbackport;
 
 import net.minecraft.block.material.Material;
 import net.minecraft.enchantment.EnchantmentHelper;
-import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.MoverType;
 import net.minecraft.entity.ai.attributes.IAttributeInstance;
@@ -15,9 +14,9 @@ import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.PlayerEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
+import net.minecraftforge.fml.common.ObfuscationReflectionHelper;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -41,18 +40,19 @@ public class SwimHandler {
     }
 
     private final Map<EntityPlayer, SwimState> states = new WeakHashMap<>();
-    private final Method setSizeMethod;
     private final Field isJumpingField;
+    private final boolean hasJumpingReflection;
 
     public SwimHandler() {
+        Field field = null;
         try {
-            this.setSizeMethod = Entity.class.getDeclaredMethod("setSize", float.class, float.class);
-            this.setSizeMethod.setAccessible(true);
-            this.isJumpingField = EntityLivingBase.class.getDeclaredField("isJumping");
-            this.isJumpingField.setAccessible(true);
+            field = ObfuscationReflectionHelper.findField(EntityLivingBase.class, "isJumping");
+            field.setAccessible(true);
         } catch (Exception e) {
-            throw new RuntimeException("Failed to initialize swimming reflection", e);
+            // 反射失败则忽略，后续使用默认值
         }
+        this.isJumpingField = field;
+        this.hasJumpingReflection = field != null;
     }
 
     @SubscribeEvent
@@ -79,19 +79,20 @@ public class SwimHandler {
         EntityPlayer player = event.player;
 
         boolean inWater = player.isInsideOfMaterial(Material.WATER);
-        boolean shouldSwim = inWater && player.isSprinting() && !player.isOnLadder() && !player.noClip;
-
         SwimState state = states.get(player);
         if (state == null) {
             state = new SwimState();
             states.put(player, state);
         }
 
-        if (state.swimming && !inWater) {
-            exitSwimming(player, state);
-            return;
+        if (state.swimming) {
+            if (!inWater || (!player.isSprinting() && player.moveForward <= 0.0F)) {
+                exitSwimming(player, state);
+                return;
+            }
         }
 
+        boolean shouldSwim = inWater && player.isSprinting() && !player.isOnLadder() && !player.noClip;
         if (shouldSwim != state.swimming) {
             if (shouldSwim) {
                 enterSwimming(player);
@@ -104,10 +105,11 @@ public class SwimHandler {
         if (shouldSwim) {
             state.forward = player.moveForward;
             state.strafe = player.moveStrafing;
-            try {
-                state.jumping = isJumpingField.getBoolean(player);
-            } catch (Exception ignored) {
-                state.jumping = false;
+            state.jumping = false;
+            if (hasJumpingReflection) {
+                try {
+                    state.jumping = isJumpingField.getBoolean(player);
+                } catch (Exception ignored) {}
             }
             state.sneaking = player.isSneaking();
 
@@ -123,14 +125,10 @@ public class SwimHandler {
         EntityPlayer player = event.player;
         SwimState state = states.get(player);
         if (state != null && state.swimming) {
-            if (player.width != SWIM_WIDTH || player.height != SWIM_HEIGHT) {
-                applySwimmingSize(player);
-            }
+            applySwimmingSize(player);
             player.eyeHeight = SWIM_EYE_HEIGHT;
         } else {
-            if (player.width != NORMAL_WIDTH || player.height != NORMAL_HEIGHT) {
-                applyNormalSize(player);
-            }
+            applyNormalSize(player);
             player.eyeHeight = NORMAL_EYE_HEIGHT;
         }
     }
@@ -248,11 +246,8 @@ public class SwimHandler {
     }
 
     private void applySwimmingSize(EntityPlayer player) {
-        try {
-            setSizeMethod.invoke(player, SWIM_WIDTH, SWIM_HEIGHT);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+        player.width = SWIM_WIDTH;
+        player.height = SWIM_HEIGHT;
         float half = SWIM_WIDTH / 2.0F;
         player.setEntityBoundingBox(new AxisAlignedBB(
                 player.posX - half,
@@ -265,11 +260,8 @@ public class SwimHandler {
     }
 
     private void applyNormalSize(EntityPlayer player) {
-        try {
-            setSizeMethod.invoke(player, NORMAL_WIDTH, NORMAL_HEIGHT);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+        player.width = NORMAL_WIDTH;
+        player.height = NORMAL_HEIGHT;
         float half = NORMAL_WIDTH / 2.0F;
         player.setEntityBoundingBox(new AxisAlignedBB(
                 player.posX - half,
