@@ -9,14 +9,13 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.init.Enchantments;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.Vec3d;
-import net.minecraftforge.event.entity.living.LivingEvent;
+import net.minecraftforge.fml.common.ObfuscationReflectionHelper;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.PlayerEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
-import net.minecraftforge.fml.common.ObfuscationReflectionHelper;
 
 import java.lang.reflect.Field;
+import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -25,6 +24,7 @@ public class SwimHandler {
     private static final float SWIM_HEIGHT = 0.6F;
     private static final float NORMAL_WIDTH = 0.6F;
     private static final float NORMAL_HEIGHT = 1.8F;
+    private static final float SNEAK_HEIGHT = 1.65F;
     private static final float SWIM_EYE_HEIGHT = 0.4F;
     private static final float NORMAL_EYE_HEIGHT = 1.62F;
     private static final float SWIM_SPEED = 0.28F;
@@ -33,13 +33,14 @@ public class SwimHandler {
 
     private static class SwimState {
         boolean swimming;
+        boolean sprinting;
         float forward;
         float strafe;
         boolean jumping;
         boolean sneaking;
     }
 
-    private final Map<EntityPlayer, SwimState> states = new WeakHashMap<>();
+    private final Map<EntityPlayer, SwimState> states = Collections.synchronizedMap(new WeakHashMap<EntityPlayer, SwimState>());
     private final Field isJumpingField;
     private final boolean hasJumpingReflection;
 
@@ -49,7 +50,7 @@ public class SwimHandler {
             field = ObfuscationReflectionHelper.findField(EntityLivingBase.class, "isJumping");
             field.setAccessible(true);
         } catch (Exception e) {
-            // 反射失败则忽略，后续使用默认值
+            field = null;
         }
         this.isJumpingField = field;
         this.hasJumpingReflection = field != null;
@@ -68,6 +69,7 @@ public class SwimHandler {
     private void resetPlayer(EntityPlayer player) {
         states.remove(player);
         applyNormalSize(player);
+        player.eyeHeight = NORMAL_EYE_HEIGHT;
         player.setNoGravity(false);
         player.setSprinting(false);
         resetMotionAndGround(player);
@@ -77,26 +79,28 @@ public class SwimHandler {
     public void onPlayerTickStart(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.START) return;
         EntityPlayer player = event.player;
-
         boolean inWater = player.isInsideOfMaterial(Material.WATER);
-        SwimState state = states.get(player);
-        if (state == null) {
-            state = new SwimState();
-            states.put(player, state);
-        }
 
-        if (state.swimming) {
-            if (!inWater || (!player.isSprinting() && player.moveForward <= 0.0F)) {
-                exitSwimming(player, state);
-                return;
+        SwimState state;
+        synchronized (states) {
+            state = states.get(player);
+            if (state == null) {
+                state = new SwimState();
+                states.put(player, state);
             }
         }
 
-        boolean shouldSwim = inWater && player.isSprinting() && !player.isOnLadder() && !player.noClip;
+        if (state.swimming && (!inWater || (!player.isSprinting() && player.moveForward <= 0.0F))) {
+            exitSwimming(player, state);
+            return;
+        }
+
+        boolean shouldSwim = inWater && player.isSprinting() && !player.isOnLadder() && !player.noClip
+                && player.isEntityAlive() && !player.isPlayerSleeping();
         if (shouldSwim != state.swimming) {
             if (shouldSwim) {
                 enterSwimming(player);
-            } else if (state.swimming) {
+            } else {
                 exitSwimming(player, state);
             }
             state.swimming = shouldSwim;
@@ -105,11 +109,14 @@ public class SwimHandler {
         if (shouldSwim) {
             state.forward = player.moveForward;
             state.strafe = player.moveStrafing;
+            state.sprinting = player.isSprinting();
             state.jumping = false;
             if (hasJumpingReflection) {
                 try {
                     state.jumping = isJumpingField.getBoolean(player);
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    state.jumping = false;
+                }
             }
             state.sneaking = player.isSneaking();
 
@@ -124,23 +131,14 @@ public class SwimHandler {
         if (event.phase != TickEvent.Phase.END) return;
         EntityPlayer player = event.player;
         SwimState state = states.get(player);
-        if (state != null && state.swimming) {
-            applySwimmingSize(player);
-            player.eyeHeight = SWIM_EYE_HEIGHT;
-        } else {
-            applyNormalSize(player);
-            player.eyeHeight = NORMAL_EYE_HEIGHT;
+        if (state == null || !state.swimming) return;
+        if (!player.isEntityAlive() || player.isPlayerSleeping()) {
+            exitSwimming(player, state);
+            return;
         }
-    }
-
-    @SubscribeEvent
-    public void onLivingUpdate(LivingEvent.LivingUpdateEvent event) {
-        if (!(event.getEntityLiving() instanceof EntityPlayer)) return;
-        EntityPlayer player = (EntityPlayer) event.getEntityLiving();
-        SwimState state = states.get(player);
-        if (state != null && state.swimming) {
-            applySwimMovement(player, state);
-        }
+        applySwimmingSize(player);
+        player.eyeHeight = SWIM_EYE_HEIGHT;
+        applySwimMovement(player, state);
     }
 
     private void enterSwimming(EntityPlayer player) {
@@ -154,6 +152,7 @@ public class SwimHandler {
             ensureSafePosition(player);
         }
         applyNormalSize(player);
+        player.eyeHeight = NORMAL_EYE_HEIGHT;
         player.setNoGravity(false);
         player.setSprinting(false);
         resetMotionAndGround(player);
@@ -166,27 +165,10 @@ public class SwimHandler {
         boolean jumping = state.jumping;
         boolean sneaking = state.sneaking;
 
-        IAttributeInstance swimSpeedAttr = player.getAttributeMap().getAttributeInstanceByName("forge.swimSpeed");
-        float swimSpeedMultiplier = (swimSpeedAttr != null) ? (float) swimSpeedAttr.getAttributeValue() : 1.0F;
-
-        int depthStrider = EnchantmentHelper.getMaxEnchantmentLevel(Enchantments.DEPTH_STRIDER, player);
-        float depthStriderBonus = 1.0F + depthStrider * 0.333F;
-
-        float baseSpeed = player.isSprinting() ? SWIM_SPEED : BASE_SWIM_SPEED;
-        float finalSpeed = baseSpeed * depthStriderBonus * swimSpeedMultiplier;
-
-        Vec3d look = player.getLookVec();
-        float yawRad = player.rotationYaw * 0.017453292F;
-        float sin = MathHelper.sin(yawRad);
-        float cos = MathHelper.cos(yawRad);
-        Vec3d horizontalRight = new Vec3d(cos, 0, sin);
-
-        Vec3d motionVec = Vec3d.ZERO;
-
         if (forward == 0.0F && strafe == 0.0F && !sneaking && !jumping) {
-            player.motionX *= 0.9;
-            player.motionZ *= 0.9;
-            player.motionY = Math.max(player.motionY - 0.005, -0.5);
+            player.motionX *= 0.9D;
+            player.motionZ *= 0.9D;
+            player.motionY = Math.max(player.motionY - 0.005D, -0.5D);
             player.move(MoverType.SELF, player.motionX, player.motionY, player.motionZ);
             player.motionX = 0.0D;
             player.motionY = 0.0D;
@@ -195,21 +177,40 @@ public class SwimHandler {
             return;
         }
 
-        motionVec = motionVec.add(look.scale(forward * finalSpeed));
-        motionVec = motionVec.add(horizontalRight.scale(strafe * finalSpeed));
+        IAttributeInstance swimSpeedAttr = player.getAttributeMap().getAttributeInstanceByName("forge.swimSpeed");
+        float swimSpeedMultiplier = swimSpeedAttr != null ? (float) swimSpeedAttr.getAttributeValue() : 1.0F;
+        int depthStrider = EnchantmentHelper.getMaxEnchantmentLevel(Enchantments.DEPTH_STRIDER, player);
+        float depthStriderBonus = 1.0F + depthStrider * 0.333F;
+        float baseSpeed = state.sprinting ? SWIM_SPEED : BASE_SWIM_SPEED;
+        float finalSpeed = baseSpeed * depthStriderBonus * swimSpeedMultiplier;
+
+        float yawRad = player.rotationYaw * 0.017453292F;
+        float pitchRad = player.rotationPitch * 0.017453292F;
+        float lookF = MathHelper.cos(-yawRad - (float) Math.PI);
+        float lookF1 = MathHelper.sin(-yawRad - (float) Math.PI);
+        float lookF2 = -MathHelper.cos(-pitchRad);
+        float lookF3 = MathHelper.sin(-pitchRad);
+        float cosYaw = MathHelper.cos(yawRad);
+        float sinYaw = MathHelper.sin(yawRad);
+        double forwardScale = forward * finalSpeed;
+        double strafeScale = strafe * finalSpeed;
+
+        double motionX = (double) (lookF1 * lookF2) * forwardScale + (double) cosYaw * strafeScale;
+        double motionY = (double) lookF3 * forwardScale;
+        double motionZ = (double) (lookF * lookF2) * forwardScale + (double) sinYaw * strafeScale;
 
         if (sneaking) {
-            motionVec = motionVec.add(0, -VERTICAL_SPEED, 0);
+            motionY -= VERTICAL_SPEED;
         } else if (jumping) {
-            motionVec = motionVec.add(0, VERTICAL_SPEED, 0);
+            motionY += VERTICAL_SPEED;
         } else {
-            motionVec = motionVec.add(0, -0.005, 0);
+            motionY -= 0.005D;
         }
 
-        player.motionX = motionVec.x;
-        player.motionY = motionVec.y;
-        player.motionZ = motionVec.z;
-        player.move(MoverType.SELF, player.motionX, player.motionY, player.motionZ);
+        player.motionX = motionX;
+        player.motionY = motionY;
+        player.motionZ = motionZ;
+        player.move(MoverType.SELF, motionX, motionY, motionZ);
         player.motionX = 0.0D;
         player.motionY = 0.0D;
         player.motionZ = 0.0D;
@@ -218,12 +219,13 @@ public class SwimHandler {
 
     private boolean canExitSwimming(EntityPlayer player) {
         float halfWidth = NORMAL_WIDTH / 2.0F;
+        float height = player.isSneaking() ? SNEAK_HEIGHT : NORMAL_HEIGHT;
         AxisAlignedBB normalBox = new AxisAlignedBB(
                 player.posX - halfWidth,
                 player.posY,
                 player.posZ - halfWidth,
                 player.posX + halfWidth,
-                player.posY + NORMAL_HEIGHT,
+                player.posY + height,
                 player.posZ + halfWidth
         );
         return player.world.getCollisionBoxes(player, normalBox).isEmpty();
@@ -246,30 +248,33 @@ public class SwimHandler {
     }
 
     private void applySwimmingSize(EntityPlayer player) {
+        if (player.width == SWIM_WIDTH && player.height == SWIM_HEIGHT) return;
         player.width = SWIM_WIDTH;
         player.height = SWIM_HEIGHT;
-        float half = SWIM_WIDTH / 2.0F;
+        AxisAlignedBB bbox = player.getEntityBoundingBox();
         player.setEntityBoundingBox(new AxisAlignedBB(
-                player.posX - half,
-                player.posY,
-                player.posZ - half,
-                player.posX + half,
-                player.posY + SWIM_HEIGHT,
-                player.posZ + half
+                bbox.minX,
+                bbox.minY,
+                bbox.minZ,
+                bbox.minX + SWIM_WIDTH,
+                bbox.minY + SWIM_HEIGHT,
+                bbox.minZ + SWIM_WIDTH
         ));
     }
 
     private void applyNormalSize(EntityPlayer player) {
+        float height = player.isSneaking() ? SNEAK_HEIGHT : NORMAL_HEIGHT;
+        if (player.width == NORMAL_WIDTH && player.height == height) return;
         player.width = NORMAL_WIDTH;
-        player.height = NORMAL_HEIGHT;
-        float half = NORMAL_WIDTH / 2.0F;
+        player.height = height;
+        AxisAlignedBB bbox = player.getEntityBoundingBox();
         player.setEntityBoundingBox(new AxisAlignedBB(
-                player.posX - half,
-                player.posY,
-                player.posZ - half,
-                player.posX + half,
-                player.posY + NORMAL_HEIGHT,
-                player.posZ + half
+                bbox.minX,
+                bbox.minY,
+                bbox.minZ,
+                bbox.minX + NORMAL_WIDTH,
+                bbox.minY + height,
+                bbox.minZ + NORMAL_WIDTH
         ));
     }
 
