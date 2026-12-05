@@ -8,6 +8,7 @@ import net.minecraft.entity.ai.attributes.IAttributeInstance;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.init.Enchantments;
 import net.minecraft.util.math.AxisAlignedBB;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraftforge.fml.common.ObfuscationReflectionHelper;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
@@ -28,13 +29,11 @@ public class SwimHandler {
     private static final float SWIM_EYE_HEIGHT = 0.4F;
     private static final float NORMAL_EYE_HEIGHT = 1.62F;
     private static final float SWIM_SPEED = 0.28F;
-    private static final float BASE_SWIM_SPEED = 0.18F;
     private static final float VERTICAL_SPEED = 0.04F;
 
     private static class SwimState {
         boolean swimming;
         boolean hadNoGravity;
-        boolean sprinting;
         float forward;
         float strafe;
         boolean jumping;
@@ -83,7 +82,7 @@ public class SwimHandler {
         if (event.phase != TickEvent.Phase.START) return;
         EntityPlayer player = event.player;
         boolean eyesInWater = player.isInsideOfMaterial(Material.WATER);
-        boolean bodyInWater = player.isInWater();
+        boolean bodyInWater = player.isInWater() && isWaterAtFeet(player);
 
         SwimState state;
         synchronized (states) {
@@ -94,7 +93,7 @@ public class SwimHandler {
             }
         }
 
-        if (state.swimming && (!eyesInWater || !bodyInWater || (!player.isSprinting() && player.moveForward <= 0.0F))) {
+        if (state.swimming && (!eyesInWater || !bodyInWater || !player.isSprinting())) {
             exitSwimming(player, state);
             return;
         }
@@ -113,7 +112,6 @@ public class SwimHandler {
         if (shouldSwim) {
             state.forward = player.moveForward;
             state.strafe = player.moveStrafing;
-            state.sprinting = player.isSprinting();
             state.jumping = false;
             if (hasJumpingReflection) {
                 try {
@@ -136,8 +134,8 @@ public class SwimHandler {
         EntityPlayer player = event.player;
         SwimState state = states.get(player);
         if (state == null || !state.swimming) return;
-        if (!player.isEntityAlive() || player.isPlayerSleeping()
-                || !player.isInsideOfMaterial(Material.WATER) || !player.isInWater()) {
+        if (!player.isEntityAlive() || player.isPlayerSleeping() || !player.isSprinting()
+                || !player.isInsideOfMaterial(Material.WATER) || !player.isInWater() || !isWaterAtFeet(player)) {
             exitSwimming(player, state);
             return;
         }
@@ -165,6 +163,10 @@ public class SwimHandler {
         player.setSprinting(false);
         resetMotionAndGround(player);
         state.swimming = false;
+        state.forward = 0.0F;
+        state.strafe = 0.0F;
+        state.jumping = false;
+        state.sneaking = false;
     }
 
     private void applySwimMovement(EntityPlayer player, SwimState state) {
@@ -189,8 +191,7 @@ public class SwimHandler {
         float swimSpeedMultiplier = swimSpeedAttr != null ? (float) swimSpeedAttr.getAttributeValue() : 1.0F;
         int depthStrider = EnchantmentHelper.getMaxEnchantmentLevel(Enchantments.DEPTH_STRIDER, player);
         float depthStriderBonus = 1.0F + depthStrider * 0.333F;
-        float baseSpeed = state.sprinting ? SWIM_SPEED : BASE_SWIM_SPEED;
-        float finalSpeed = baseSpeed * depthStriderBonus * swimSpeedMultiplier;
+        float finalSpeed = SWIM_SPEED * depthStriderBonus * swimSpeedMultiplier;
 
         float yawRad = player.rotationYaw * 0.017453292F;
         float pitchRad = player.rotationPitch * 0.017453292F;
@@ -223,6 +224,11 @@ public class SwimHandler {
         player.motionY = 0.0D;
         player.motionZ = 0.0D;
         player.fallDistance = 0.0F;
+    }
+
+    private boolean isWaterAtFeet(EntityPlayer player) {
+        BlockPos pos = new BlockPos(player.posX, player.posY + 0.1D, player.posZ);
+        return player.world.getBlockState(pos).getMaterial() == Material.WATER;
     }
 
     private boolean canExitSwimming(EntityPlayer player) {

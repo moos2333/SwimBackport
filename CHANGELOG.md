@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.5] - 2026-12-05
+
+### Fixed
+- Swimming now ends immediately when sprinting stops, regardless of forward input.
+- Water exit detection uses a fresh feet-level block check in addition to eye/body checks, so the state is fully cleared as soon as the player leaves water.
+- End-of-tick processing rechecks sprinting and water before applying any swim movement.
+- Cached movement inputs are cleared on exit.
+
 ## [1.0.4] - 2026-12-05
 
 ### Fixed
