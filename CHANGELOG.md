@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.7] - 2026-12-05
+
+### Fixed
+- Restored the 1.0.2 movement timing so swimming out of water with jump held no longer produces floating drift.
+- Jump suppression and the client input hook were removed; vanilla water physics behaves as in 1.0.2 again.
+- Swimming still exits immediately on leaving water or stopping sprint.
+- Removed the extra feet-level water check that ended swimming while the head was still underwater and caused jump-driven upward drift.
+
+## [1.0.6] - 2026-12-05
+
+### Fixed
+- Holding jump while surfacing no longer causes continued upward drift: the vanilla jump flag is suppressed during swimming and briefly after exiting.
+- Swimming state is now always fully reset on exit, including restoring the normal collision box so eye height is computed correctly.
+
 ## [1.0.5] - 2026-12-05
 
 ### Fixed
