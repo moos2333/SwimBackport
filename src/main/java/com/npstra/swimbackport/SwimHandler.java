@@ -33,6 +33,7 @@ public class SwimHandler {
 
     private static class SwimState {
         boolean swimming;
+        boolean hadNoGravity;
         boolean sprinting;
         float forward;
         float strafe;
@@ -67,10 +68,12 @@ public class SwimHandler {
     }
 
     private void resetPlayer(EntityPlayer player) {
-        states.remove(player);
+        SwimState state = states.remove(player);
+        if (state != null && state.swimming) {
+            player.setNoGravity(state.hadNoGravity);
+        }
         applyNormalSize(player);
         player.eyeHeight = NORMAL_EYE_HEIGHT;
-        player.setNoGravity(false);
         player.setSprinting(false);
         resetMotionAndGround(player);
     }
@@ -79,7 +82,8 @@ public class SwimHandler {
     public void onPlayerTickStart(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.START) return;
         EntityPlayer player = event.player;
-        boolean inWater = player.isInsideOfMaterial(Material.WATER);
+        boolean eyesInWater = player.isInsideOfMaterial(Material.WATER);
+        boolean bodyInWater = player.isInWater();
 
         SwimState state;
         synchronized (states) {
@@ -90,16 +94,16 @@ public class SwimHandler {
             }
         }
 
-        if (state.swimming && (!inWater || (!player.isSprinting() && player.moveForward <= 0.0F))) {
+        if (state.swimming && (!eyesInWater || !bodyInWater || (!player.isSprinting() && player.moveForward <= 0.0F))) {
             exitSwimming(player, state);
             return;
         }
 
-        boolean shouldSwim = inWater && player.isSprinting() && !player.isOnLadder() && !player.noClip
+        boolean shouldSwim = eyesInWater && player.isSprinting() && !player.isOnLadder() && !player.noClip
                 && player.isEntityAlive() && !player.isPlayerSleeping();
         if (shouldSwim != state.swimming) {
             if (shouldSwim) {
-                enterSwimming(player);
+                enterSwimming(player, state);
             } else {
                 exitSwimming(player, state);
             }
@@ -132,7 +136,8 @@ public class SwimHandler {
         EntityPlayer player = event.player;
         SwimState state = states.get(player);
         if (state == null || !state.swimming) return;
-        if (!player.isEntityAlive() || player.isPlayerSleeping()) {
+        if (!player.isEntityAlive() || player.isPlayerSleeping()
+                || !player.isInsideOfMaterial(Material.WATER) || !player.isInWater()) {
             exitSwimming(player, state);
             return;
         }
@@ -141,7 +146,8 @@ public class SwimHandler {
         applySwimMovement(player, state);
     }
 
-    private void enterSwimming(EntityPlayer player) {
+    private void enterSwimming(EntityPlayer player, SwimState state) {
+        state.hadNoGravity = player.hasNoGravity();
         applySwimmingSize(player);
         player.setNoGravity(true);
         player.setSprinting(true);
@@ -151,9 +157,11 @@ public class SwimHandler {
         if (!canExitSwimming(player)) {
             ensureSafePosition(player);
         }
-        applyNormalSize(player);
+        if (canExitSwimming(player)) {
+            applyNormalSize(player);
+        }
         player.eyeHeight = NORMAL_EYE_HEIGHT;
-        player.setNoGravity(false);
+        player.setNoGravity(state.hadNoGravity);
         player.setSprinting(false);
         resetMotionAndGround(player);
         state.swimming = false;
@@ -233,17 +241,21 @@ public class SwimHandler {
 
     private void ensureSafePosition(EntityPlayer player) {
         AxisAlignedBB bbox = player.getEntityBoundingBox();
-        if (!player.world.getCollisionBoxes(player, bbox).isEmpty()) {
-            for (int i = 0; i < 20; i++) {
-                double offset = 0.05 + i * 0.05;
-                AxisAlignedBB newBBox = bbox.offset(0, offset, 0);
-                if (player.world.getCollisionBoxes(player, newBBox).isEmpty()) {
-                    player.setPosition(player.posX, player.posY + offset, player.posZ);
-                    return;
-                }
-                if (offset >= 1.0) break;
+        float height = player.isSneaking() ? SNEAK_HEIGHT : NORMAL_HEIGHT;
+        for (int i = 1; i <= 20; i++) {
+            double baseY = bbox.minY + i * 0.05;
+            AxisAlignedBB target = new AxisAlignedBB(
+                    bbox.minX,
+                    baseY,
+                    bbox.minZ,
+                    bbox.minX + NORMAL_WIDTH,
+                    baseY + height,
+                    bbox.minZ + NORMAL_WIDTH
+            );
+            if (player.world.getCollisionBoxes(player, target).isEmpty()) {
+                player.setPosition(player.posX, baseY, player.posZ);
+                return;
             }
-            player.setPosition(player.posX, player.posY + 1.0, player.posZ);
         }
     }
 

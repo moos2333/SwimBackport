@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.4] - 2026-12-05
+
+### Fixed
+- Swimming now exits as soon as either the body or the eye leaves water, and rechecks at the end of the tick before applying movement, preventing an upward launch after leaving water.
+- NoGravity is restored to its previous value on exit instead of being forced off.
+- Safe-position search now targets the full standing hitbox and no longer teleports the player upward unconditionally.
+
 ## [1.0.3] - 2026-12-04
 
 ### Fixed
