@@ -9,7 +9,6 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.init.Enchantments;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.MathHelper;
-import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.fml.common.ObfuscationReflectionHelper;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.PlayerEvent;
@@ -79,49 +78,41 @@ public class SwimHandler {
         if (event.phase != TickEvent.Phase.START) return;
         EntityPlayer player = event.player;
         boolean eyesInWater = player.isInsideOfMaterial(Material.WATER);
+        SwimState state = states.get(player);
 
-        SwimState state;
-        synchronized (states) {
-            state = states.get(player);
+        if (state == null || !state.swimming) {
+            if (!eyesInWater || !player.isSprinting() || player.isOnLadder() || player.noClip
+                    || !player.isEntityAlive() || player.isPlayerSleeping()) {
+                if (state != null) states.remove(player);
+                return;
+            }
             if (state == null) {
                 state = new SwimState();
                 states.put(player, state);
             }
-        }
-
-        if (state.swimming && (!eyesInWater || !player.isSprinting())) {
+            enterSwimming(player);
+            state.swimming = true;
+        } else if (!eyesInWater || !player.isSprinting()) {
             exitSwimming(player, state);
             return;
         }
 
-        boolean shouldSwim = eyesInWater && player.isSprinting() && !player.isOnLadder() && !player.noClip
-                && player.isEntityAlive() && !player.isPlayerSleeping();
-        if (shouldSwim != state.swimming) {
-            if (shouldSwim) {
-                enterSwimming(player);
-            } else {
-                exitSwimming(player, state);
+        state.forward = player.moveForward;
+        state.strafe = player.moveStrafing;
+        state.jumping = false;
+        if (hasJumpingReflection) {
+            try {
+                state.jumping = isJumpingField.getBoolean(player);
+            } catch (Exception ignored) {
+                state.jumping = false;
             }
-            state.swimming = shouldSwim;
         }
+        state.sneaking = player.isSneaking();
 
-        if (shouldSwim) {
-            state.forward = player.moveForward;
-            state.strafe = player.moveStrafing;
-            state.jumping = false;
-            if (hasJumpingReflection) {
-                try {
-                    state.jumping = isJumpingField.getBoolean(player);
-                } catch (Exception ignored) {
-                    state.jumping = false;
-                }
-            }
-            state.sneaking = player.isSneaking();
-
-            player.moveForward = 0.0F;
-            player.moveStrafing = 0.0F;
-            player.setNoGravity(true);
-        }
+        player.moveForward = 0.0F;
+        player.moveStrafing = 0.0F;
+        player.setNoGravity(true);
+        applySwimMovement(player, state);
     }
 
     @SubscribeEvent
@@ -129,23 +120,9 @@ public class SwimHandler {
         if (event.phase != TickEvent.Phase.END) return;
         EntityPlayer player = event.player;
         SwimState state = states.get(player);
-        if (state != null && state.swimming) {
-            applySwimmingSize(player);
-            player.eyeHeight = SWIM_EYE_HEIGHT;
-        } else {
-            applyNormalSize(player);
-            player.eyeHeight = NORMAL_EYE_HEIGHT;
-        }
-    }
-
-    @SubscribeEvent
-    public void onLivingUpdate(LivingEvent.LivingUpdateEvent event) {
-        if (!(event.getEntityLiving() instanceof EntityPlayer)) return;
-        EntityPlayer player = (EntityPlayer) event.getEntityLiving();
-        SwimState state = states.get(player);
-        if (state != null && state.swimming) {
-            applySwimMovement(player, state);
-        }
+        if (state == null || !state.swimming) return;
+        applySwimmingSize(player);
+        player.eyeHeight = SWIM_EYE_HEIGHT;
     }
 
     private void enterSwimming(EntityPlayer player) {
@@ -168,6 +145,7 @@ public class SwimHandler {
         state.strafe = 0.0F;
         state.jumping = false;
         state.sneaking = false;
+        states.remove(player);
     }
 
     private void applySwimMovement(EntityPlayer player, SwimState state) {

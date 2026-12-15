@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.8] - 2026-12-15
+
+### Changed
+- Removed the per-entity LivingUpdateEvent subscription; swim movement runs in the player tick START handler at the same point before vanilla physics, so zero work is done for non-player entities.
+- Swim state is now created only while actually swimming and removed on exit; non-swimming players are skipped early in both tick handlers.
+- Swimming movement timing is unchanged, preserving the 1.0.2 surface behavior.
+
 ## [1.0.7] - 2026-12-05
 
 ### Fixed
