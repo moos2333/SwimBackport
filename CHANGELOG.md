@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.9] - 2026-12-16
+
+### Changed
+- Non-sprinting players outside swimming now skip the per-tick water block lookup entirely.
+- Swim speed attribute uses the canonical attribute instance instead of a string lookup.
+
 ## [1.0.8] - 2026-12-15
 
 ### Changed

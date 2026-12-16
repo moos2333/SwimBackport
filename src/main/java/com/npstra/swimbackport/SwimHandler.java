@@ -77,11 +77,18 @@ public class SwimHandler {
     public void onPlayerTickStart(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.START) return;
         EntityPlayer player = event.player;
-        boolean eyesInWater = player.isInsideOfMaterial(Material.WATER);
         SwimState state = states.get(player);
+        boolean swimming = state != null && state.swimming;
 
-        if (state == null || !state.swimming) {
-            if (!eyesInWater || !player.isSprinting() || player.isOnLadder() || player.noClip
+        if (!swimming && !player.isSprinting()) {
+            if (state != null) states.remove(player);
+            return;
+        }
+
+        boolean eyesInWater = player.isInsideOfMaterial(Material.WATER);
+
+        if (!swimming) {
+            if (!eyesInWater || player.isOnLadder() || player.noClip
                     || !player.isEntityAlive() || player.isPlayerSleeping()) {
                 if (state != null) states.remove(player);
                 return;
@@ -166,7 +173,7 @@ public class SwimHandler {
             return;
         }
 
-        IAttributeInstance swimSpeedAttr = player.getAttributeMap().getAttributeInstanceByName("forge.swimSpeed");
+        IAttributeInstance swimSpeedAttr = player.getEntityAttribute(EntityLivingBase.SWIM_SPEED);
         float swimSpeedMultiplier = swimSpeedAttr != null ? (float) swimSpeedAttr.getAttributeValue() : 1.0F;
         int depthStrider = EnchantmentHelper.getMaxEnchantmentLevel(Enchantments.DEPTH_STRIDER, player);
         float depthStriderBonus = 1.0F + depthStrider * 0.333F;
