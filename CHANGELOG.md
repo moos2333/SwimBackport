@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.10] - 2026-12-27
+
+### Fixed
+- Swimming now exits strictly whenever any entry condition stops holding (ladder, spectator, dead, sleeping, noClip), not only on leaving water or stopping sprint.
+
+### Changed
+- Unified enter/stay condition into a single predicate and removed the redundant state flag and dead field writes.
+- Deduplicated bounding-box resizing and reduced per-tick trig calls from six to four.
+
 ## [1.0.9] - 2026-12-16
 
 ### Changed
